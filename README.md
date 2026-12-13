@@ -1,10 +1,10 @@
 # Predicting CTCF binding sites from DNA sequence with a CNN
 
-A 1D convolutional neural network (PyTorch) that classifies 200 bp human DNA sequences as CTCF-bound or not. It is trained on ENCODE ChIP-seq peaks from GM12878 cells (hg38), and the first-layer filters are converted into sequence logos to see what the model learned.
+A small 1D convolutional neural network (PyTorch) that classifies 200 bp human DNA sequences as CTCF-bound or not. It is trained on ENCODE ChIP-seq peaks from GM12878 cells (hg38), and the 128 first-layer filters are turned into sequence logos to see what the model learned.
 
 ## Results
 
-Held-out test set:
+Held-out test set (about 8,200 sequences, half positive and half negative):
 
 | Metric | Value |
 |---|---|
@@ -16,55 +16,76 @@ Held-out test set:
 
 ![ROC curve](results/roc_curve.png)
 
-Example of a learned first-layer filter, shown as a sequence logo:
+One of the 128 first-layer filters, drawn as a sequence logo (filter 1, chosen because it is first, not because it matches CTCF best):
 
-![Learned motif 1](results/motifs/motif_1.png)
+![Filter 1 motif](results/motifs/motif_1.png)
+
+All 128 logos are in `results/motifs/`.
 
 ## How much to trust these numbers
 
-- **The negatives are easy.** Negative examples are random 200 bp genomic windows that do not overlap a CTCF peak. They are not matched to the positives for GC content, repeats or chromatin accessibility, so the model may be separating "peak-like region" from "random region" as much as "CTCF site" from "non-CTCF site". The scores above are probably optimistic.
-- **[FILL IN: how the train/validation/test split was made.]** If windows were split at random, overlapping or neighboring windows can sit on both sides of the split. A chromosome-held-out split (for example, test on chr8 only) is the stricter check and has not been run.
+- **The negatives are easy.** Negatives are random 200 bp windows that do not overlap a CTCF peak. They are not matched to the positives for GC content, repeats or chromatin accessibility, so the model may be separating "peak-like region" from "random region" as much as "CTCF site" from "non-CTCF site". The scores above are probably optimistic.
+- **The split is random, not by chromosome.** The balanced set of 81,898 windows is split 80/10/10 at random (65,518 train, 8,189 validation, 8,191 test). Neighboring windows can land on both sides of the split, and a chromosome-held-out test is the stricter check. It has not been run.
+- **No fixed random seed.** Balancing and splitting use `torch.randperm` and `random_split` without a seed, so a rerun gives slightly different numbers.
+- **Some negatives come from unplaced or alternate contigs.** About 3.8% of the random windows (37,812 of 1,000,000, before filtering) are on `chrUn_*` and other non-primary contigs, whose sequence can differ from the main chromosomes. Eight positive windows are on such contigs.
 - **No baseline.** I did not compare against a simple model such as a CTCF position weight matrix or logistic regression on k-mer counts, so I cannot say how much the CNN adds.
-- **Motifs are judged by eye.** Several filters look like the known CTCF consensus, but I have not matched them against a motif database (for example, JASPAR with TOMTOM).
+- **Motifs are judged by eye.** The logos are not true position frequency matrices (see Method, step 7), and I have not matched them against a motif database such as JASPAR with TOMTOM.
 - One cell line, one training run, no replicates.
 
 ## Data
 
 | File | Source | Used for |
 |---|---|---|
-| `ENCFF356LIU.bed` | ENCODE, CTCF ChIP-seq narrow peaks, GM12878, hg38 | Positive examples |
+| `data/raw/ENCFF356LIU.bed` | ENCODE, CTCF ChIP-seq narrow peaks, GM12878, hg38 (40,949 peaks) | Positive examples |
+| `data/raw/hg38.chrom.sizes` | UCSC Genome Browser | Sampling negatives |
+| `data/raw/random_regions.bed` | 1,000,000 random 200 bp windows from `bedtools random` | Negative candidates |
 | `hg38.fa` (about 3.1 GB) | UCSC Genome Browser | Sequence extraction |
-| `hg38.chrom.sizes` | UCSC Genome Browser | Sampling negatives |
 
-`hg38.fa` is too large for GitHub, so download it yourself and place it in `data/raw/`. `negative_sequences.fasta` is also not stored here; the steps below regenerate it.
+`hg38.fa` is too large for GitHub. Download it from UCSC and place it in `data/raw/`. The sequence FASTA files are not stored in the repo either, so the steps below create them.
 
 ## Method
 
-1. **Positives.** Extract a 200 bp window centered on each CTCF peak with `bedtools getfasta`.
-2. **Negatives.** Sample 1 million random 200 bp regions with `bedtools random`, drop any that overlap a CTCF peak with `bedtools intersect -v`, and extract their sequences.
-3. **Encoding.** One-hot encode A, C, G, T. The `DNADataset` class in `scripts/data_preparation.py` handles encoding, padding or truncation to 200 bp, and balancing positives against negatives. [FILL IN: number of positives, number of negatives kept after balancing, and the train/validation/test sizes.]
-4. **Model.** `DNAClassifier` in `scripts/model_training.py`: 1D convolutional layers, ReLU, max pooling, dropout, then fully connected layers with a sigmoid output. [FILL IN: number of conv layers, number of filters in layer 1, filter width.]
-5. **Training.** Binary cross-entropy loss, Adam optimizer, [FILL IN: epochs and learning rate], run on Apple's MPS GPU backend. The best weights are saved to `data/models/dna_classifier_ctcf.pth`.
-6. **Evaluation.** Accuracy, precision, recall, F1 and ROC AUC on the held-out test set. The ROC plot goes to `results/roc_curve.png`.
-7. **Interpretation.** Take the first-layer convolution weights, convert them to position frequency matrices, and draw logos with `logomaker` (saved in `results/motifs/`).
+1. **Positives.** Take the summit of each of the 40,949 ENCODE peaks and cut a 200 bp window centered on it (`data/processed/CTCF_peaks_200bp.bed`).
+2. **Negatives.** Remove every random window that overlaps a positive window. This leaves 994,956 of the 1,000,000 (`data/processed/non_ctcf_random_regions.bed`).
+3. **Sequences.** Extract the DNA for both sets with `bedtools getfasta`.
+4. **Balancing and split.** `get_dataloaders` in `scripts/data_preparation.py` one-hot encodes each sequence (A, C, G, T, with N as all zeros), keeps 40,949 sequences from each class, and splits the 81,898 into train, validation and test.
+5. **Model.** `DNAClassifier` in `scripts/model_training.py` has a single convolutional layer: Conv1d with 128 filters of width 10, ReLU, max pooling (width 3), dropout 0.25, then two fully connected layers (64 units, then 1) with a sigmoid output.
+6. **Training.** Binary cross-entropy loss, Adam optimizer, learning rate 0.001, batch size 64, 10 epochs, on Apple's MPS GPU backend (CPU if unavailable). The weights from the epoch with the lowest validation loss are saved to `data/models/dna_classifier_ctcf.pth` and used for the test set.
+7. **Interpretation.** `scripts/model_interpretation.py` takes the 128 first-layer filters, sets negative weights to zero, scales each position to sum to 1, and draws a logo with `logomaker`. This shows which bases push a filter up. It is a quick readout of the weights, not a frequency matrix built from sequences that activate the filter.
 
 ## How to run
 
-```bash
-conda env create -f environment.yml        # [FILL IN: or the file you actually use]
-conda activate [FILL IN: env name]
+There is no environment file. The code was developed with Python 3.8. Install `bedtools` and `samtools` (for example with conda), and the Python packages in `requirements.txt`.
 
-# put hg38.fa in data/raw/, then:
+```bash
+# 1. Put hg38.fa in data/raw/, then index it
 samtools faidx data/raw/hg38.fa
 
-python scripts/data_preparation.py
+# 2. 200 bp windows centered on each peak summit (narrowPeak column 10 is the summit offset)
+awk 'BEGIN{OFS="\t"}{c=$2+$10; print $1,c-100,c+100,"peak_"NR}' \
+  data/raw/ENCFF356LIU.bed > data/processed/CTCF_peaks_200bp.bed
+
+# 3. Drop random windows that overlap a peak window
+bedtools intersect -v -a data/raw/random_regions.bed \
+  -b data/processed/CTCF_peaks_200bp.bed > data/processed/non_ctcf_random_regions.bed
+
+# 4. Extract sequences (tab-separated id and sequence, which is what the loader reads)
+bedtools getfasta -fi data/raw/hg38.fa -bed data/processed/CTCF_peaks_200bp.bed \
+  -tab > data/processed/positive_sequences.fasta
+bedtools getfasta -fi data/raw/hg38.fa -bed data/processed/non_ctcf_random_regions.bed \
+  -tab > data/processed/negative_sequences.fasta
+
+# 5. Train and evaluate (also writes results/roc_curve.png), then draw the motif logos
 python scripts/model_training.py
+python scripts/model_interpretation.py
 ```
+
+`random_regions.bed` is included so you do not need to resample. Sampling it again with `bedtools random -l 200 -n 1000000 -g data/raw/hg38.chrom.sizes` gives a different set unless you add `-seed`.
 
 ## Possible next steps
 
-- Hold out whole chromosomes for testing.
-- Use GC-matched negatives, or unbound sites that contain a CTCF-like motif.
+- Hold out whole chromosomes for testing, and fix the random seeds.
+- Use GC-matched negatives, or unbound sites that contain a CTCF-like motif, and drop unplaced contigs.
 - Add a PWM or k-mer logistic regression baseline.
 - Test the GM12878 model on CTCF peaks from another cell line.
 - Match the learned filters to JASPAR motifs quantitatively.
