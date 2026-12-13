@@ -1,62 +1,79 @@
-# Deep Learning for DNA Sequence Classification: Predicting CTCF Binding Sites
+# Predicting CTCF binding sites from DNA sequence with a CNN
 
-## Project Overview
-This repository presents a deep learning project focused on predicting Transcription Factor Binding Sites (TFBSs) for the **CTCF** (CCCTC-binding factor) protein in the human genome. The project demonstrates the application of Convolutional Neural Networks (CNNs) to DNA sequence data, showcasing skills in genomic data acquisition, preprocessing, deep learning model development, evaluation, and interpretation.
-
-
-## Key Findings
-
-* **High Prediction Accuracy:** The trained CNN achieved a **Test Accuracy of 91.19%** on unseen DNA sequences, indicating strong overall performance in classifying CTCF binding sites.
-* **Robust Classification Performance:**
-    * **Precision (0.9124):** When the model predicted a sequence as a CTCF binding site, it was correct over 91% of the time, demonstrating a good ability to minimize false positives.
-    * **Recall (0.9111):** The model successfully identified approximately 91% of all actual CTCF binding sites in the test set.
-    * **F1-Score (0.9117):** This balanced metric reflects a great overall performance in identifying binding sites.
-    * **ROC AUC (0.9680):** The Receiver Operating Characteristic Area Under the Curve (ROC AUC) score of 0.9680 confirms the model's strong discriminative power between binding and non-binding sequences.
-* **Learned DNA Motifs:** Analysis of the first convolutional layer's filters revealed learned DNA sequence patterns (motifs). Several of these learned motifs visually resemble known CTCF binding consensus sequences, suggesting the model successfully identified biologically relevant features for prediction.
-
-## Data Acquisition
-* **CTCF ChIP-seq Narrow Peaks (Positive Examples):** Acquired `ENCFF356LIU.bed.gz` (unzipped to `ENCFF356LIU.bed`) from the ENCODE Project, representing validated CTCF binding sites in GM12878 cells (hg38 assembly).
-* **Human Reference Genome (`hg38.fa`):** This file (~3.1 GB) exceeds GitHub's Git LFS individual file size limit (2 GB) and is not directly hosted in this repository. Please download it manually from the UCSC Genome Browser and place it in the `data/raw/` directory.
-* **Human Chromosome Sizes (`hg38.chrom.sizes`):** Downloaded from UCSC Genome Browser.
-* **Negative Sequence Generation:** The `negative_sequences.fasta` file is a large, derived file and is not directly stored in the repository. It is generated using `bedtools random` to generates 1 million random 200 bp genomic regions, which are then filtered using `bedtools intersect -v` to ensure no overlap with known CTCF sites. `bedtools getfasta` extracts these sequences.
-
-## Analysis Workflow
-The analysis was performed using Python within a dedicated Conda environment, leveraging PyTorch for deep learning.
-
-1.  **Data Preprocessing:**
-    * **Unzipping and Indexing:** Raw gzipped files (`.bed.gz`, `.fa.gz`) are unzipped, and the `hg38.fa` file is indexed using `samtools faidx`.
-    * **Positive Sequence Extraction:** `bedtools getfasta` is used to extract 200 bp DNA sequences centered around each CTCF peak from `ENCFF356LIU.bed`, using `hg38.fa`.
-    * **Negative Sequence Generation:** `bedtools random` generates 1 million random 200 bp genomic regions, which are then filtered using `bedtools intersect -v` to ensure no overlap with known CTCF sites. `bedtools getfasta` extracts these sequences.
-    * **DNA Encoding & DataLoaders:** A custom `DNADataset` class (defined in `scripts/data_preparation.py`) handles loading, one-hot encoding (converting A, C, G, T into numerical vectors), sequence padding/truncation, and balancing of positive and negative examples. `DataLoader` objects are created to efficiently batch, shuffle, and load data for training, validation, and testing.
-
-2.  **Deep Learning Model Building & Training:**
-    * **Model Architecture:** A Convolutional Neural Network (`DNAClassifier`, to be defined in `scripts/model_training.py`) is used. This CNN typically consists of 1D convolutional layers (to learn DNA motifs), ReLU activations, max pooling, dropout for regularization, and fully connected layers ending with a sigmoid activation for binary classification.
-    * **Training Setup:** Binary Cross-Entropy Loss (`nn.BCELoss`) and the Adam optimizer (`optim.Adam`) will be used. The model will leverage Apple's MPS device for GPU acceleration.
-    * **Training Loop:** The model will be trained for a set number of epochs, with performance monitored on a validation set.
-    * **Model Saving:** The trained model's state dictionary will be saved to `data/models/dna_classifier_ctcf.pth`.
-
-3.  **Model Evaluation:**
-    * The trained model will be evaluated on a held-out test set.
-    * Key classification metrics calculated: Accuracy, Precision, Recall, F1-Score, and ROC AUC.
-    * An ROC curve plot will be generated and saved to `results/roc_curve.png`.
-
-4.  **Model Interpretation:**
-    * The trained model will be loaded, and the weights from the first convolutional layer will be extracted.
-    * These weights will be converted into Position Frequency Matrices (PFMs).
-    * The `logomaker` library will be used to visualize these PFMs as sequence motif logos, providing insights into the DNA patterns learned by the CNN.
+A 1D convolutional neural network (PyTorch) that classifies 200 bp human DNA sequences as CTCF-bound or not. It is trained on ENCODE ChIP-seq peaks from GM12878 cells (hg38), and the first-layer filters are converted into sequence logos to see what the model learned.
 
 ## Results
 
-* **ROC Curve:**  
-   ![ROC Curve](results/roc_curve.png)
-* **Learned Motif Example:**  
-  ![Learned Motif 1](results/motifs/motif_1.png)  
+Held-out test set:
+
+| Metric | Value |
+|---|---|
+| Accuracy | 0.9119 |
+| Precision | 0.9124 |
+| Recall | 0.9111 |
+| F1 | 0.9117 |
+| ROC AUC | 0.9680 |
+
+![ROC curve](results/roc_curve.png)
+
+Example of a learned first-layer filter, shown as a sequence logo:
+
+![Learned motif 1](results/motifs/motif_1.png)
+
+## How much to trust these numbers
+
+- **The negatives are easy.** Negative examples are random 200 bp genomic windows that do not overlap a CTCF peak. They are not matched to the positives for GC content, repeats or chromatin accessibility, so the model may be separating "peak-like region" from "random region" as much as "CTCF site" from "non-CTCF site". The scores above are probably optimistic.
+- **[FILL IN: how the train/validation/test split was made.]** If windows were split at random, overlapping or neighboring windows can sit on both sides of the split. A chromosome-held-out split (for example, test on chr8 only) is the stricter check and has not been run.
+- **No baseline.** I did not compare against a simple model such as a CTCF position weight matrix or logistic regression on k-mer counts, so I cannot say how much the CNN adds.
+- **Motifs are judged by eye.** Several filters look like the known CTCF consensus, but I have not matched them against a motif database (for example, JASPAR with TOMTOM).
+- One cell line, one training run, no replicates.
+
+## Data
+
+| File | Source | Used for |
+|---|---|---|
+| `ENCFF356LIU.bed` | ENCODE, CTCF ChIP-seq narrow peaks, GM12878, hg38 | Positive examples |
+| `hg38.fa` (about 3.1 GB) | UCSC Genome Browser | Sequence extraction |
+| `hg38.chrom.sizes` | UCSC Genome Browser | Sampling negatives |
+
+`hg38.fa` is too large for GitHub, so download it yourself and place it in `data/raw/`. `negative_sequences.fasta` is also not stored here; the steps below regenerate it.
+
+## Method
+
+1. **Positives.** Extract a 200 bp window centered on each CTCF peak with `bedtools getfasta`.
+2. **Negatives.** Sample 1 million random 200 bp regions with `bedtools random`, drop any that overlap a CTCF peak with `bedtools intersect -v`, and extract their sequences.
+3. **Encoding.** One-hot encode A, C, G, T. The `DNADataset` class in `scripts/data_preparation.py` handles encoding, padding or truncation to 200 bp, and balancing positives against negatives. [FILL IN: number of positives, number of negatives kept after balancing, and the train/validation/test sizes.]
+4. **Model.** `DNAClassifier` in `scripts/model_training.py`: 1D convolutional layers, ReLU, max pooling, dropout, then fully connected layers with a sigmoid output. [FILL IN: number of conv layers, number of filters in layer 1, filter width.]
+5. **Training.** Binary cross-entropy loss, Adam optimizer, [FILL IN: epochs and learning rate], run on Apple's MPS GPU backend. The best weights are saved to `data/models/dna_classifier_ctcf.pth`.
+6. **Evaluation.** Accuracy, precision, recall, F1 and ROC AUC on the held-out test set. The ROC plot goes to `results/roc_curve.png`.
+7. **Interpretation.** Take the first-layer convolution weights, convert them to position frequency matrices, and draw logos with `logomaker` (saved in `results/motifs/`).
+
+## How to run
+
+```bash
+conda env create -f environment.yml        # [FILL IN: or the file you actually use]
+conda activate [FILL IN: env name]
+
+# put hg38.fa in data/raw/, then:
+samtools faidx data/raw/hg38.fa
+[FILL IN: commands or script that run the bedtools steps]
+python scripts/data_preparation.py
+python scripts/model_training.py
+[FILL IN: evaluation and motif scripts or notebooks]
+```
+
+## Possible next steps
+
+- Hold out whole chromosomes for testing.
+- Use GC-matched negatives, or unbound sites that contain a CTCF-like motif.
+- Add a PWM or k-mer logistic regression baseline.
+- Test the GM12878 model on CTCF peaks from another cell line.
+- Match the learned filters to JASPAR motifs quantitatively.
+
+## About the AI assistance
+
+I am new to computational biology. I used Google Gemini for conceptual guidance and some code snippets, and to help draft the first version of this README. I ran the code, debugged it and made the analysis choices myself.
 
 ## Contact
-Atharva Bandekar
-[LinkedIn](https://www.linkedin.com/in/atharva-bandekar/)
 
-## Declarations
-As I am new to computational biology, I have used AI (Google Gemini) in an assistive capacity to provide conceptual guidance and aid with script snippets. Additionally, I also used AI (Google Gemini), to help strcuture the generate markdown code for this README.md file.
-
-All code execution, problem-solving, and learning was performed by myself, Atharva Bandekar.
+Atharva Bandekar, [LinkedIn](https://www.linkedin.com/in/atharva-bandekar/)
