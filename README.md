@@ -56,10 +56,9 @@ conda activate [FILL IN: env name]
 
 # put hg38.fa in data/raw/, then:
 samtools faidx data/raw/hg38.fa
-[FILL IN: commands or script that run the bedtools steps]
+
 python scripts/data_preparation.py
 python scripts/model_training.py
-[FILL IN: evaluation and motif scripts or notebooks]
 ```
 
 ## Possible next steps
